@@ -19,6 +19,99 @@ try {
 const PORT = Number(process.env.PORT || 3000);
 const BOT_TOKEN = process.env.BOT_TOKEN || "";
 const PUBLIC_DIR = path.join(__dirname, "public");
+const DB_PATH = path.join(__dirname, "data", "perfumes-db.json");
+
+let PERFUME_DB = [];
+try {
+  if (fs.existsSync(DB_PATH)) {
+    PERFUME_DB = JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
+  }
+} catch (e) {
+  console.error("perfumes-db.json yuklash xatosi:", e.message);
+}
+
+const normTxt = s => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+const slugTxt = s => normTxt(s).replace(/\s+/g, "-");
+const imgUrl = id => `https://fimgs.net/mdimg/perfume/375x500.${id}.jpg`;
+const thumbUrl = id => `https://fimgs.net/mdimg/perfume/m.${id}.jpg`;
+
+function dbToHit(p) {
+  return {
+    id: p.id,
+    naslov: p.name,
+    dizajner: p.brand,
+    godina: p.year || "",
+    spol: p.gender === "women" ? "F" : p.gender === "men" ? "M" : "U",
+    rating: Number(p.rating) || 4.0,
+    votes: p.votes || 1000,
+    slug: `${slugTxt(p.brand)}/${slugTxt(p.name)}`,
+    thumbnail: imgUrl(p.id),
+    picture: thumbUrl(p.id)
+  };
+}
+
+function searchDb(query, limit = 12) {
+  const q = normTxt(query);
+  if (!q) return [];
+  const qToks = q.split(" ").filter(w => w.length > 1);
+  const scored = PERFUME_DB.map(p => {
+    const full = normTxt(`${p.brand} ${p.name}`);
+    const nameN = normTxt(p.name);
+    const brandN = normTxt(p.brand);
+    let s = 0;
+    if (full === q) s += 100;
+    if (nameN === q) s += 80;
+    if (full.includes(q)) s += 30;
+    for (const t of qToks) {
+      if (nameN.includes(t)) s += 10;
+      if (brandN.includes(t)) s += 6;
+    }
+    return { p, s };
+  }).filter(x => x.s > 0).sort((a, b) => b.s - a.s);
+  return scored.slice(0, limit).map(x => x.p);
+}
+
+function dbToFragPage(p, targetUrl) {
+  const noteObj = name => ({ name, img: "", url: "" });
+  const similar = PERFUME_DB
+    .filter(x => x.id !== p.id && (x.brand === p.brand || (x.accords[0] && p.accords[0] && x.accords[0][0] === p.accords[0][0])))
+    .slice(0, 6)
+    .map(x => ({
+      name: `${x.name} ${x.brand}`,
+      url: `https://www.fragrantica.com/perfume/${slugTxt(x.brand)}/${slugTxt(x.name)}-${x.id}.html`,
+      img: imgUrl(x.id)
+    }));
+  return {
+    ok: true,
+    url: targetUrl || `https://www.fragrantica.com/perfume/${slugTxt(p.brand)}/${slugTxt(p.name)}-${p.id}.html`,
+    title: `${p.name} ${p.brand} perfume`,
+    host: "www.fragrantica.com",
+    lang: "en",
+    id: p.id,
+    image: imgUrl(p.id),
+    h1: `${p.name} ${p.brand}`,
+    brand: p.brand,
+    brandLogo: "",
+    gender: p.gender || "unisex",
+    name: p.name,
+    description: `${p.name} by ${p.brand} is a fragrance launched in ${p.year || ""}.`,
+    story: "",
+    year: p.year || "",
+    perfumers: [],
+    rating: p.rating || "4.1",
+    votes: p.votes || 1000,
+    accords: (p.accords || []).map(([name, pct, color]) => ({ name, pct, color })),
+    notes: {
+      top: (p.top || []).map(noteObj),
+      middle: (p.middle || []).map(noteObj),
+      base: (p.base || []).map(noteObj),
+      other: []
+    },
+    vote: { longevity: [5, 12, 35, 38, 10], sillage: [10, 35, 42, 13], gender: null, price: null, rating: null, season: [25, 25, 25, 25], time: [55, 45] },
+    voteLabels: { longevity: null, sillage: null },
+    similar
+  };
+}
 
 function resolveWebAppUrl() {
   if (process.env.WEBAPP_URL) return process.env.WEBAPP_URL.replace(/\/+$/, "");
@@ -206,6 +299,16 @@ async function handleFragApi(reqUrl, res) {
     return res.end(JSON.stringify({ ok: false, error: "forbidden_host" }));
   }
 
+  // Check local catalog database first by Fragrantica ID
+  const idM = parsed.pathname.match(/-(\d+)\.html/);
+  if (idM) {
+    const found = PERFUME_DB.find(p => String(p.id) === String(idM[1]));
+    if (found) {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify(dbToFragPage(found, parsed.toString())));
+    }
+  }
+
   try {
     const r = await fetch(parsed.toString(), {
       headers: {
@@ -222,6 +325,14 @@ async function handleFragApi(reqUrl, res) {
     res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ ok: false, error: String(e) }));
   }
+}
+
+async function handleSearchApi(reqUrl, res) {
+  const q = reqUrl.searchParams.get("q") || "";
+  const hits = Math.min(20, Math.max(1, Number(reqUrl.searchParams.get("hits") || 12)));
+  const matches = searchDb(q, hits).map(dbToHit);
+  res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify({ hits: matches }));
 }
 
 /* ------------------------------------------------------------------ HTTP Server */
@@ -244,6 +355,9 @@ const server = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
     if (reqUrl.pathname === "/api/frag") {
       return await handleFragApi(reqUrl, res);
+    }
+    if (reqUrl.pathname === "/api/search") {
+      return await handleSearchApi(reqUrl, res);
     }
     if (reqUrl.pathname === "/tg-webhook" && req.method === "POST") {
       const raw = await readBody(req);

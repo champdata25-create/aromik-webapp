@@ -154,6 +154,12 @@
   const clean = s => tokenize(s).filter(w => w.length > 1 && !/^\d+([.,]\d+)?$/.test(w) && !STOP.test(w));
   const norm = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[’']/g, "'");
   async function algolia(query, hits = 12) {
+    if (!NATIVE) {
+      const r = await fetch("/api/search?q=" + encodeURIComponent(query) + "&hits=" + hits);
+      if (!r.ok) throw new Error("search " + r.status);
+      const j = await r.json();
+      return j.hits || [];
+    }
     const url = `https://${ALG.appId}-dsn.algolia.net/1/indexes/*/queries`;
     const body = JSON.stringify({ requests: [{ indexName: "fragrantica_perfumes", query, params: `hitsPerPage=${hits}&attributesToHighlight=[]&attributesToRetrieve=id,naslov,dizajner,godina,spol,rating,votes,slug,thumbnail,picture,collection` }] });
     const hdr = { "x-algolia-application-id": ALG.appId, "x-algolia-api-key": ALG.key, "content-type": "application/json" };
