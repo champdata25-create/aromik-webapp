@@ -512,12 +512,27 @@ Format:
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", install); else install();
   const _thumbC = {};
+  let _catLoad = null;
+  function loadCatalogThumbs() {
+    if (NATIVE) return Promise.resolve();
+    if (!_catLoad) {
+      _catLoad = fetch("/api/catalog").then(r => r.ok ? r.json() : {}).then(m => {
+        if (m && typeof m === "object") Object.assign(_thumbC, m);
+      }).catch(() => {});
+    }
+    return _catLoad;
+  }
   async function thumb(name, brand) {
     const key = ((brand||"") + "|" + (name||"")).toLowerCase();
+    if (key in _thumbC) return _thumbC[key];
+    await loadCatalogThumbs();
     if (key in _thumbC) return _thumbC[key];
     try {
       const q = ((name||"") + " " + (brand||"")).trim();
       const hits = await algolia(q, 6);
+      if (!NATIVE && hits && hits[0]) {
+        return _thumbC[key] = hits[0].thumbnail || hits[0].picture || "";
+      }
       const rk = rank(hits, clean(q), tokenize(q));
       const h = rk[0] && rk[0].h;
       return _thumbC[key] = (h && (h.thumbnail || h.picture)) || "";

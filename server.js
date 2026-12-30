@@ -299,7 +299,33 @@ async function handleFragApi(reqUrl, res) {
     return res.end(JSON.stringify({ ok: false, error: "forbidden_host" }));
   }
 
-  // Check local catalog database first by Fragrantica ID
+  // Check local catalog database first by Fragrantica ID or Wikipedia ID
+  const wikiM = parsed.pathname.match(/wiki_(\d+)\.html/);
+  if (wikiM) {
+    try {
+      const wr = await fetch(`https://en.wikipedia.org/w/api.php?action=query&pageids=${wikiM[1]}&prop=extracts|pageimages&exintro=1&explaintext=1&pithumbsize=500&format=json`, { headers: { "User-Agent": "AROMIK/1.0" } });
+      const wj = await wr.json();
+      const pg = wj.query && wj.query.pages && wj.query.pages[wikiM[1]];
+      if (pg) {
+        const desc = (pg.extract || "").slice(0, 900);
+        const ym = desc.match(/\b(19\d{2}|20\d{2})\b/);
+        res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+        return res.end(JSON.stringify({
+          ok: true, url: target, title: pg.title, host: "en.wikipedia.org", lang: "en",
+          id: "wiki_" + wikiM[1], image: (pg.thumbnail && pg.thumbnail.source) || "",
+          h1: pg.title, brand: "", brandLogo: "", gender: "unisex",
+          name: pg.title.replace(/\s*\((fragrance|perfume)\)\s*/i, "").trim(),
+          description: desc, story: "", year: ym ? ym[1] : "", perfumers: [],
+          rating: "4.1", votes: 500,
+          accords: [{ name: "aromatic", pct: 85, color: "#556b2f" }, { name: "woody", pct: 75, color: "#8b5a2b" }],
+          notes: { top: [], middle: [], base: [], other: [] },
+          vote: { longevity: [5, 15, 40, 30, 10], sillage: [15, 40, 35, 10], gender: null, price: null, rating: null, season: [25, 25, 25, 25], time: [50, 50] },
+          voteLabels: { longevity: null, sillage: null }, similar: []
+        }));
+      }
+    } catch {}
+  }
+
   const idM = parsed.pathname.match(/-(\d+)\.html/);
   if (idM) {
     const found = PERFUME_DB.find(p => String(p.id) === String(idM[1]));
@@ -330,9 +356,40 @@ async function handleFragApi(reqUrl, res) {
 async function handleSearchApi(reqUrl, res) {
   const q = reqUrl.searchParams.get("q") || "";
   const hits = Math.min(20, Math.max(1, Number(reqUrl.searchParams.get("hits") || 12)));
-  const matches = searchDb(q, hits).map(dbToHit);
+  let matches = searchDb(q, hits).map(dbToHit);
+  if (!matches.length && q.trim().length > 2) {
+    try {
+      const wUrl = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + encodeURIComponent(q.trim() + " perfume fragrance") + "&srlimit=4&format=json";
+      const wr = await fetch(wUrl, { headers: { "User-Agent": "AROMIK/1.0" } });
+      if (wr.ok) {
+        const wj = await wr.json();
+        const ws = (wj.query && wj.query.search) || [];
+        matches = ws.filter(x => /perfume|fragrance|cologne|eau de/i.test(x.snippet + " " + x.title)).map(x => ({
+          id: "wiki_" + x.pageid,
+          naslov: x.title.replace(/\s*\((fragrance|perfume)\)\s*/i, "").trim(),
+          dizajner: "",
+          godina: "",
+          spol: "U",
+          rating: 4.1,
+          votes: 500,
+          slug: "wiki/" + encodeURIComponent(x.title),
+          thumbnail: "",
+          picture: ""
+        }));
+      }
+    } catch {}
+  }
   res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify({ hits: matches }));
+}
+
+function handleCatalogApi(res) {
+  const map = {};
+  for (const p of PERFUME_DB) {
+    map[`${p.brand}|${p.name}`.toLowerCase()] = imgUrl(p.id);
+  }
+  res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=3600" });
+  res.end(JSON.stringify(map));
 }
 
 /* ------------------------------------------------------------------ HTTP Server */
@@ -358,6 +415,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (reqUrl.pathname === "/api/search") {
       return await handleSearchApi(reqUrl, res);
+    }
+    if (reqUrl.pathname === "/api/catalog") {
+      return handleCatalogApi(res);
     }
     if (reqUrl.pathname === "/tg-webhook" && req.method === "POST") {
       const raw = await readBody(req);
