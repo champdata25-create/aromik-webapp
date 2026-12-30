@@ -1,0 +1,398 @@
+/* AROMIK — Telegram Bot + Web App Server (zero external dependencies, Node.js 18+) */
+"use strict";
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+
+// Load .env if present (for local/VPS runs)
+try {
+  const envPath = path.join(__dirname, ".env");
+  if (fs.existsSync(envPath)) {
+    for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
+      const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+      if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, "");
+    }
+  }
+} catch {}
+
+const PORT = Number(process.env.PORT || 3000);
+const BOT_TOKEN = process.env.BOT_TOKEN || "";
+const PUBLIC_DIR = path.join(__dirname, "public");
+
+function resolveWebAppUrl() {
+  if (process.env.WEBAPP_URL) return process.env.WEBAPP_URL.replace(/\/+$/, "");
+  if (process.env.RENDER_EXTERNAL_URL) return process.env.RENDER_EXTERNAL_URL.replace(/\/+$/, "");
+  if (process.env.RAILWAY_PUBLIC_DOMAIN) return "https://" + process.env.RAILWAY_PUBLIC_DOMAIN.replace(/\/+$/, "");
+  return "";
+}
+
+let WEBAPP_URL = resolveWebAppUrl();
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon"
+};
+
+/* ------------------------------------------------------------------ HTML helpers for /api/frag */
+function decodeEntities(str) {
+  return String(str || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
+}
+
+function stripTags(html) {
+  return decodeEntities(String(html || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+}
+
+function parseNum(s) {
+  s = String(s || "").trim().replace(/\s/g, "");
+  const m = s.match(/^([\d.,]+)([kKmMкКтТ]?)$/);
+  if (!m) return null;
+  let v = parseFloat(m[1].replace(/,/g, ""));
+  if (isNaN(v)) return null;
+  const u = m[2].toLowerCase();
+  if (u === "k" || u === "к" || u === "т") v *= 1000;
+  else if (u === "m") v *= 1e6;
+  return Math.round(v);
+}
+
+function extractFragrantica(html, targetUrl) {
+  const u = new URL(targetUrl);
+  const d = { ok: true, url: targetUrl, title: "", host: u.hostname };
+  const titleM = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  d.title = titleM ? stripTags(titleM[1]) : "";
+  d.lang = /fragrantica\.ru$/.test(u.hostname) ? "ru" : "en";
+  const idM = u.pathname.match(/-(\d+)\.html/);
+  d.id = idM ? idM[1] : "";
+
+  if (/just a moment|attention required|verify you are human/i.test(d.title)) {
+    d.ok = false;
+    d.error = "challenge";
+    return d;
+  }
+  if (!d.id) {
+    d.ok = false;
+    d.error = "not_perfume";
+    return d;
+  }
+
+  // Image
+  const imgM = html.match(/<img[^>]*itemprop=["']image["'][^>]*src=["']([^"']+)["']/i)
+    || html.match(/<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']/i);
+  d.image = imgM ? decodeEntities(imgM[1]) : "";
+
+  // H1 & name & gender
+  const h1M = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  d.h1 = h1M ? stripTags(h1M[1]) : "";
+
+  // Brand
+  const brandM = html.match(/<a[^>]*href=["'][^"']*\/designers\/[^/"']+\.html["'][^>]*>([\s\S]*?)<\/a>/i);
+  d.brand = brandM ? stripTags(brandM[1]) : "";
+  if (/^(designers|дизайнеры|бренды)$/i.test(d.brand)) d.brand = "";
+  const logoM = html.match(/<img[^>]*itemprop=["']logo["'][^>]*src=["']([^"']+)["']/i);
+  d.brandLogo = logoM ? decodeEntities(logoM[1]) : "";
+
+  let nm = d.h1;
+  const gm = nm.match(/\s(for women and men|for women|for men|для женщин и мужчин|для женщин|для мужчин|унисекс)\s*$/i);
+  d.gender = "";
+  if (gm) {
+    const g = gm[1].toLowerCase();
+    d.gender = /and men|и мужчин|унисекс/.test(g) ? "unisex" : (/women|женщин/.test(g) ? "women" : "men");
+    nm = nm.slice(0, nm.length - gm[0].length).trim();
+  }
+  if (d.brand && nm.length > d.brand.length && nm.slice(-d.brand.length).toLowerCase() === d.brand.toLowerCase()) {
+    nm = nm.slice(0, nm.length - d.brand.length).trim();
+  }
+  d.name = nm;
+
+  // Description
+  const descMeta = html.match(/<meta[^>]*name=["']description["'][^>]*content=["']([^"']*)["']/i);
+  const descBox = html.match(/id=["']perfume-description-content["'][^>]*>([\s\S]*?)<\/div>/i);
+  d.description = descBox ? stripTags(descBox[1]).slice(0, 1200) : (descMeta ? decodeEntities(descMeta[1]).replace(/\s*\.\.\.\s*$/, "") : "");
+  d.story = "";
+
+  const ym = d.description.match(/(?:launched in|выпущен(?:а)? в|lansat|lanzado en)\s*(\d{4})/i) || d.title.match(/\b((?:19|20)\d{2})\s*$/);
+  d.year = ym ? ym[1] : "";
+
+  // Perfumers
+  d.perfumers = [];
+  const noseRe = /<a[^>]*href=["'][^"']*\/noses\/[^"']+\.html["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let nmMatch;
+  while ((nmMatch = noseRe.exec(html)) !== null) {
+    const t = stripTags(nmMatch[1]);
+    if (t && t.length < 60 && !/^(perfumers?|парфюмеры?|носы)$/i.test(t) && !d.perfumers.includes(t)) {
+      d.perfumers.push(t);
+    }
+  }
+
+  // Rating & votes
+  const rvM = html.match(/itemprop=["']ratingValue["'][^>]*>([\s\S]*?)<\/[^>]+>/i);
+  const rcM = html.match(/itemprop=["']ratingCount["'][^>]*>([\s\S]*?)<\/[^>]+>/i);
+  d.rating = rvM ? stripTags(rvM[1]) : "";
+  d.votes = rcM ? (parseNum(stripTags(rcM[1])) || 0) : 0;
+
+  // Accords
+  d.accords = [];
+  const accRe = /<div[^>]*class=["'][^"']*rounded-br-lg[^"']*["'][^>]*style=["']([^"']+)["'][^>]*>([\s\S]*?)<\/div>/gi;
+  let accM;
+  while ((accM = accRe.exec(html)) !== null) {
+    const st = accM[1];
+    const t = stripTags(accM[2]);
+    const w = st.match(/width:\s*([\d.]+)%/);
+    const bg = st.match(/background(?:-color)?:\s*(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))/);
+    if (t && w && bg && t.length < 40) {
+      d.accords.push({ name: t, pct: Math.round(+w[1]), color: bg[1] });
+    }
+  }
+
+  // Notes
+  d.notes = { top: [], middle: [], base: [], other: [] };
+  const noteRe = /<a[^>]*href=["']([^"']*\/notes\/[^"']+-\d+\.html)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const seenNotes = new Set();
+  let nMatch;
+  while ((nMatch = noteRe.exec(html)) !== null) {
+    const href = nMatch[1];
+    const inner = nMatch[2];
+    const im = inner.match(/<img[^>]*src=["']([^"']+)["']/i);
+    const alt = inner.match(/<img[^>]*alt=["']([^"']+)["']/i);
+    const name = stripTags(inner) || (alt ? decodeEntities(alt[1]) : "");
+    if (!name || seenNotes.has(name.toLowerCase())) continue;
+    seenNotes.add(name.toLowerCase());
+    d.notes.other.push({
+      name,
+      img: im ? decodeEntities(im[1]) : "",
+      url: href.startsWith("http") ? href : `https://${u.hostname}${href}`
+    });
+  }
+
+  d.vote = { longevity: null, sillage: null, gender: null, price: null, rating: null, season: null, time: null };
+  d.voteLabels = { longevity: null, sillage: null };
+  d.similar = [];
+
+  // Algolia key refresh if present
+  const abbyM = html.match(/toAbby\s*=\s*["']([^"']+)["']/);
+  const valM = html.match(/validUntil\s*=\s*(\d+)/);
+  if (abbyM && valM) {
+    d.key = { key: abbyM[1], validUntil: Number(valM[1]), appId: "" };
+  }
+
+  return d;
+}
+
+async function handleFragApi(reqUrl, res) {
+  const target = reqUrl.searchParams.get("url") || "";
+  let parsed;
+  try {
+    parsed = new URL(target);
+  } catch {
+    res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+    return res.end(JSON.stringify({ ok: false, error: "bad_url" }));
+  }
+  if (!/^https?:$/.test(parsed.protocol) || !/^(www\.)?fragrantica\.(com|ru)$/i.test(parsed.hostname)) {
+    res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+    return res.end(JSON.stringify({ ok: false, error: "forbidden_host" }));
+  }
+
+  try {
+    const r = await fetch(parsed.toString(), {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": parsed.hostname.endsWith(".ru") ? "ru-RU,ru;q=0.9,en;q=0.8" : "en-US,en;q=0.9"
+      }
+    });
+    const html = await r.text();
+    const data = extractFragrantica(html, parsed.toString());
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(data));
+  } catch (e) {
+    res.writeHead(502, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify({ ok: false, error: String(e) }));
+  }
+}
+
+/* ------------------------------------------------------------------ HTTP Server */
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let len = 0;
+    req.on("data", c => {
+      len += c.length;
+      if (len > 1024 * 1024) { req.destroy(); reject(new Error("payload_too_large")); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const reqUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    if (reqUrl.pathname === "/api/frag") {
+      return await handleFragApi(reqUrl, res);
+    }
+    if (reqUrl.pathname === "/tg-webhook" && req.method === "POST") {
+      const raw = await readBody(req);
+      let upd = null;
+      try { upd = JSON.parse(raw); } catch {}
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('{"ok":true}');
+      if (upd) handleUpdate(upd).catch(e => console.error("Webhook update xatosi:", e.message));
+      return;
+    }
+    if (reqUrl.pathname === "/health") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ ok: true, webapp: WEBAPP_URL || null, mode: useWebhookMode() ? "webhook" : "polling" }));
+    }
+
+    let filePath = reqUrl.pathname === "/" ? "/index.html" : reqUrl.pathname;
+    filePath = path.normalize(filePath).replace(/^(\.\.[/\\])+/, "");
+    const fullPath = path.join(PUBLIC_DIR, filePath);
+    if (!fullPath.startsWith(PUBLIC_DIR)) {
+      res.writeHead(403);
+      return res.end("Forbidden");
+    }
+
+    fs.readFile(fullPath, (err, content) => {
+      if (err) {
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        return res.end("Not found");
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { "Content-Type": MIME[ext] || "application/octet-stream" });
+      res.end(content);
+    });
+  } catch (e) {
+    console.error("Server xatosi:", e.message);
+    if (!res.headersSent) {
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end('{"ok":false,"error":"internal_error"}');
+    }
+  }
+});
+
+/* ------------------------------------------------------------------ Telegram Bot (Webhook + Long Polling) */
+function useWebhookMode() {
+  const url = resolveWebAppUrl() || WEBAPP_URL;
+  return Boolean(url && url.startsWith("https://") && (process.env.USE_WEBHOOK === "1" || process.env.RENDER_EXTERNAL_URL));
+}
+
+async function tgCall(method, body) {
+  if (!BOT_TOKEN) return null;
+  const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {})
+  });
+  return r.json();
+}
+
+async function setupMenuButton() {
+  const url = resolveWebAppUrl() || WEBAPP_URL;
+  if (!url || !url.startsWith("https://")) return;
+  try {
+    await tgCall("setChatMenuButton", {
+      menu_button: {
+        type: "web_app",
+        text: "AROMIK",
+        web_app: { url }
+      }
+    });
+    console.log("Telegram Menu Button sozlandi:", url);
+  } catch (e) {
+    console.error("Menu Button xatosi:", e.message);
+  }
+}
+
+async function handleUpdate(upd) {
+  const msg = upd && upd.message;
+  if (!msg || !msg.chat) return;
+  const chatId = msg.chat.id;
+  const webUrl = resolveWebAppUrl() || WEBAPP_URL;
+  if (webUrl && webUrl.startsWith("https://")) {
+    await tgCall("sendMessage", {
+      chat_id: chatId,
+      text: "🧴 *AROMIK* — Atirlar olamiga vizual nigoh.\n\nIlovani ochish uchun quyidagi tugmani bosing:",
+      parse_mode: "Markdown",
+      reply_markup: {
+        inline_keyboard: [[{ text: "🧴 AROMIK Web App'ni ochish", web_app: { url: webUrl } }]]
+      }
+    });
+  } else {
+    await tgCall("sendMessage", {
+      chat_id: chatId,
+      text: "⚠️ Web App URL hali sozlanmagan (HTTPS manzil kerak). Serverda WEBAPP_URL=https://... o'zgaruvchisini kiriting."
+    });
+  }
+}
+
+let stopping = false;
+
+async function startTelegram() {
+  let offset = 0;
+  try {
+    const me = await tgCall("getMe");
+    if (!me || !me.ok) {
+      console.error("Bot token xato yoki ulanib bo'lmadi:", me);
+      return;
+    }
+    console.log(`Telegram bot ishga tushdi: @${me.result.username}`);
+    await setupMenuButton();
+
+    if (useWebhookMode()) {
+      const base = resolveWebAppUrl() || WEBAPP_URL;
+      const wh = await tgCall("setWebhook", { url: `${base}/tg-webhook`, allowed_updates: ["message"] });
+      console.log("Telegram Webhook yoqildi:", base + "/tg-webhook", wh && wh.ok);
+      return;
+    }
+
+    await tgCall("deleteWebhook", { drop_pending_updates: false });
+  } catch (e) {
+    console.error("Telegram ulanish xatosi:", e.message);
+    if (!stopping) setTimeout(startTelegram, 5000);
+    return;
+  }
+
+  while (!stopping) {
+    try {
+      const res = await tgCall("getUpdates", { offset, timeout: 30, allowed_updates: ["message"] });
+      if (res && res.ok && Array.isArray(res.result)) {
+        for (const upd of res.result) {
+          offset = upd.update_id + 1;
+          await handleUpdate(upd);
+        }
+      } else if (res && !res.ok) {
+        console.error("getUpdates xatosi:", res.error_code, res.description);
+        await new Promise(r => setTimeout(r, 5000));
+      }
+    } catch (e) {
+      console.error("Polling xatosi:", e.message);
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+}
+
+process.on("SIGTERM", () => { stopping = true; server.close(() => process.exit(0)); });
+process.on("SIGINT", () => { stopping = true; server.close(() => process.exit(0)); });
+
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`AROMIK Web App server 0.0.0.0:${PORT} da ishga tushdi`);
+  if (!WEBAPP_URL) {
+    console.log("DIQQAT: Telegram Web App uchun HTTPS manzil kerak. WEBAPP_URL=https://... bilan ishga tushiring.");
+  }
+  startTelegram();
+});

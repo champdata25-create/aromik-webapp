@@ -1,0 +1,12 @@
+{
+  "name": "aromik-webapp",
+  "version": "1.0.0",
+  "description": "AROMIK Telegram Web App & Bot",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
