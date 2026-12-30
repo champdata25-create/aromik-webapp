@@ -203,13 +203,13 @@
   /* ------------------------------------------------------------------ perfume page (hidden browser) + cache */
   const pageUrl = hit => `https://www.fragrantica.${LANG() === "ru" ? "ru" : "com"}/perfume/${hit.slug}-${hit.id}.html`;
   const swapDomain = url => url.replace(/fragrantica\.(com|ru)/, "fragrantica." + (LANG() === "ru" ? "ru" : "com"));
-  const CACHE_TTL = 7 * 864e5;
-  function cacheGet(id) { try { const c = JSON.parse(store.get("aromik_pc_" + LANG() + "_" + id, "null")); if (c && c.t && Date.now() - c.t < CACHE_TTL && c.d) return c.d; } catch (e) {} return null; }
+  const CACHE_TTL = 7 * 864e5, CACHE_VER = 2;
+  function cacheGet(id) { try { const c = JSON.parse(store.get("aromik_pc_" + LANG() + "_" + id, "null")); if (c && c.v === CACHE_VER && c.t && Date.now() - c.t < CACHE_TTL && c.d) return c.d; } catch (e) {} return null; }
   function cacheSet(id, d) {
     try {
       let idx = JSON.parse(store.get("aromik_pcidx", "[]")); const key = LANG() + "_" + id; idx = idx.filter(k => k !== key); idx.push(key);
       while (idx.length > 60) localStorage.removeItem("aromik_pc_" + idx.shift());
-      store.set("aromik_pcidx", JSON.stringify(idx)); store.set("aromik_pc_" + key, JSON.stringify({ t: Date.now(), d }));
+      store.set("aromik_pcidx", JSON.stringify(idx)); store.set("aromik_pc_" + key, JSON.stringify({ v: CACHE_VER, t: Date.now(), d }));
     } catch (e) {}
   }
   let chain = Promise.resolve();
