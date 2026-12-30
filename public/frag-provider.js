@@ -284,6 +284,7 @@
       nomi: name, brend: brand, tavsif, afzalliklar: adv.slice(0, 4),
       yuqori: top.map(n => n.name), yurak: heart.map(n => n.name), asos: base.map(n => n.name),
       emoji_yuqori: top.map(n => n.emoji), emoji_yurak: heart.map(n => n.emoji), emoji_asos: base.map(n => n.emoji),
+      img_yuqori: top.map(n => n.img || ""), img_yurak: heart.map(n => n.img || ""), img_asos: base.map(n => n.img || ""),
       konsentratsiya: concentration(name), chidamlilik: chid, proyeksiya: proy, shleyf, hajm: "", yil: year,
       tavsiya: occ.slice(0, 4), ehtiyot: caut.slice(0, 3), eslatmalar: [t("n1"), t("n2"), t("n3"), t("n4")],
       oila: fam, mavsum: seasonTxt, holat: dayTxt, jins: gender, davlat: DICT.country(brand, L), ilhom: "", parfumer: perf.join(", "), dizayn: "",

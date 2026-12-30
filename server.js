@@ -71,8 +71,67 @@ function searchDb(query, limit = 12) {
   return scored.slice(0, limit).map(x => x.p);
 }
 
+const NOTE_IDS = {
+  "lavender": 1, "vetiver": 2, "musk": 4, "white musk": 4, "cinnamon": 10, "iris": 11, "orris root": 11,
+  "incense": 12, "olibanum": 12, "jasmine": 14, "jasmine sambac": 14, "egyptian jasmine": 14,
+  "cedar": 30, "virginia cedar": 30, "virginian cedar": 30, "atlas cedar": 30,
+  "sandalwood": 33, "australian sandalwood": 33, "patchouli": 34, "indonesian patchouli leaf": 34,
+  "amber": 54, "ambergris": 54, "amberwood": 54, "vanilla": 74, "madagascar vanilla": 74, "vanille": 74, "tahitian vanilla": 74,
+  "bergamot": 75, "calabrian bergamot": 75, "grapefruit": 76, "lemon": 77, "amalfi lemon": 77, "sicilian lemon": 77,
+  "orange": 80, "blood mandarin": 82, "mandarin orange": 82, "italian mandarin": 82, "tangerine": 82,
+  "tonka bean": 84, "tobacco": 88, "tobacco leaf": 88, "tobacco blossom": 88,
+  "oakmoss": 95, "oak moss": 95, "moss": 95, "rose": 105, "turkish rose": 105, "bulgarian rose": 105, "may rose": 105,
+  "tuberose": 106, "mint": 113, "spicy mint": 113, "oud": 114, "agarwood (oud)": 114,
+  "violet": 116, "violet leaf": 116, "pepper": 129, "black pepper": 129, "pink pepper": 129, "sichuan pepper": 129,
+  "cardamom": 132, "black cardamom": 132, "nutmeg": 133, "coconut": 138, "saffron": 142,
+  "apple": 146, "green apple": 146, "red apple": 146, "pineapple": 152, "leather": 156, "suede": 156,
+  "almond": 159, "bitter almond": 159, "cherry": 162, "sour cherry": 162, "pear": 167,
+  "plum": 172, "peach": 173, "blackberry": 177, "raspberry": 178, "strawberry": 179,
+  "honey": 193, "white honey": 193, "coffee": 204, "roasted coffee beans": 204,
+  "cacao": 212, "mexican chocolate": 212, "caramel": 223, "praline": 224,
+  "orange blossom": 21, "neroli": 19, "ginger": 130, "clary sage": 49, "sage": 49,
+  "sea notes": 300, "sea salt": 300, "benzoin": 55, "labdanum": 58, "french labdanum": 58,
+  "ylang-ylang": 26, "geranium": 23, "peony": 109, "magnolia": 108, "lily-of-the-valley": 107,
+  "rum": 240, "milk": 245, "sugar": 225, "sugar cane": 225, "dates": 185, "coriander": 131
+};
+
+function noteImgUrl(name) {
+  const k = String(name || "").toLowerCase().trim();
+  const id = NOTE_IDS[k];
+  return id ? `https://fimgs.net/mdimg/sastojci/m.${id}.jpg` : "";
+}
+
+function computeVotes(p) {
+  const accs = (p.accords || []).map(a => String(a[0] || "").toLowerCase());
+  const top = accs.slice(0, 3).join(" ");
+  const heavy = /oud|leather|tobacco|amber|warm spicy|vanilla|rum|smoky|cinnamon|honey|caramel|coffee/.test(top);
+  const fresh = /citrus|aquatic|marine|fresh|green|ozonic|salty/.test(top);
+  const floral = /floral|rose|white floral|fruity|iris|violet|tuberose|powdery/.test(top);
+
+  let season = [45, 75, 65, 60];
+  let time = [60, 40];
+  let longevity = [4, 10, 35, 38, 13];
+  let sillage = [10, 40, 38, 12];
+
+  if (heavy && !fresh) {
+    season = [95, 25, 10, 88];
+    time = [25, 75];
+    longevity = [2, 5, 15, 45, 33];
+    sillage = [5, 20, 48, 27];
+  } else if (fresh && !heavy) {
+    season = [15, 82, 96, 30];
+    time = [85, 15];
+    longevity = [6, 20, 48, 20, 6];
+    sillage = [18, 54, 22, 6];
+  } else if (floral) {
+    season = [35, 88, 60, 72];
+    time = [55, 45];
+  }
+  return { longevity, sillage, gender: null, price: null, rating: null, season, time };
+}
+
 function dbToFragPage(p, targetUrl) {
-  const noteObj = name => ({ name, img: "", url: "" });
+  const noteObj = name => ({ name, img: noteImgUrl(name), url: "" });
   const similar = PERFUME_DB
     .filter(x => x.id !== p.id && (x.brand === p.brand || (x.accords[0] && p.accords[0] && x.accords[0][0] === p.accords[0][0])))
     .slice(0, 6)
@@ -107,7 +166,7 @@ function dbToFragPage(p, targetUrl) {
       base: (p.base || []).map(noteObj),
       other: []
     },
-    vote: { longevity: [5, 12, 35, 38, 10], sillage: [10, 35, 42, 13], gender: null, price: null, rating: null, season: [25, 25, 25, 25], time: [55, 45] },
+    vote: computeVotes(p),
     voteLabels: { longevity: null, sillage: null },
     similar
   };

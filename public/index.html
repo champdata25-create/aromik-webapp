@@ -1575,10 +1575,10 @@ function render(d){
    `${rvOrbs(3)}${rvP("bub",9,null,{s0:14,s1:42,t0:10,t1:20,dx:40})}${rvP("sp",12,null,{s0:4,s1:9,t0:7,t1:14})}`));
 
   /* 3. Aromatik piramida */
-  const band=(cls,t,sub,n,em,i)=>{n=arr(n);em=arr(em);return `<div class="rv-bd ${cls} rv-cd" style="--i:${i}"><h3>${t}</h3><small>${sub}</small><div class="rv-ns">${(n.length?n:[T("noInfo")]).map((x,k)=>`<div class="rv-n"><span class="rv-ne" style="--d:${(k*.35).toFixed(2)}s">${em.length?rvE(em[k%em.length]):"✦"}</span>${esc(x)}</div>`).join("")}</div></div>`};
+  const band=(cls,t,sub,n,em,im,i)=>{n=arr(n);em=arr(em);im=arr(im);return `<div class="rv-bd ${cls} rv-cd" style="--i:${i}"><h3>${t}</h3><small>${sub}</small><div class="rv-ns">${(n.length?n:[T("noInfo")]).map((x,k)=>{const u=im[k];const fb=em.length?rvE(em[k%em.length]):"✦";const ic=u?`<img src="${esc(u)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><span style="display:none;width:100%;height:100%;align-items:center;justify-content:center">${fb}</span>`:fb;return `<div class="rv-n"><span class="rv-ne" style="--d:${(k*.35).toFixed(2)}s;overflow:hidden">${ic}</span>${esc(x)}</div>`}).join("")}</div></div>`};
   const pool3=[...arr(d.emoji_yuqori),...arr(d.emoji_yurak),...arr(d.emoji_asos)];
   slides.push(wrap(`${hdr(false)}<h2 class="rv-t rv-cd" style="--i:0">${T("pyramid")}</h2>
-   <div class="rv-py">${band("a1",T("top"),T("topS"),d.yuqori,d.emoji_yuqori,1)}${band("a2",T("heart"),T("heartS"),d.yurak,d.emoji_yurak,2)}${band("a3",T("base"),T("baseS"),d.asos,d.emoji_asos,3)}</div>`,
+   <div class="rv-py">${band("a1",T("top"),T("topS"),d.yuqori,d.emoji_yuqori,d.img_yuqori,1)}${band("a2",T("heart"),T("heartS"),d.yurak,d.emoji_yurak,d.img_yurak,2)}${band("a3",T("base"),T("baseS"),d.asos,d.emoji_asos,d.img_asos,3)}</div>`,
    `${rvOrbs(2)}${rvP("rise",14,pool3.length?pool3:["✨"],{s0:20,s1:38,t0:12,t1:22,b:2,dx:50,o:.5})}${rvP("sp",8,null,{s0:4,s1:8,t0:8,t1:15})}`));
 
   /* 4. Asosiy ko'rsatkichlar */
